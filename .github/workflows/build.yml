@@ -40,6 +40,18 @@ jobs:
           echo "${{ github.run_number }}" > build/version.txt
           ls -la build
 
+      - name: Make one-file USB installer
+        run: |
+          pip install --quiet esptool
+          BOOT_APP0=$(find "$HOME/.arduino15/packages/esp32/hardware/esp32" -name boot_app0.bin | head -1)
+          python -m esptool --chip esp32 merge_bin -o build/full-install.bin \
+            --flash_mode keep --flash_freq keep --flash_size 4MB \
+            0x1000 build/PourDecisions.ino.bootloader.bin \
+            0x8000 build/PourDecisions.ino.partitions.bin \
+            0xe000 "$BOOT_APP0" \
+            0x10000 build/firmware.bin
+          ls -la build/full-install.bin
+
       - name: Sign
         if: github.ref == 'refs/heads/main'
         env:
@@ -58,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=${{ github.run_number }}
-          gh release create "v$V" build/firmware.bin build/firmware.sig build/version.txt \
+          gh release create "v$V" build/firmware.bin build/firmware.sig build/version.txt build/full-install.bin \
             --title "Version $V" \
             --notes "Built from ${GITHUB_SHA::7}. The machine installs this automatically when idle." \
             --latest
