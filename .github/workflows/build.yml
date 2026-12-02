@@ -1,0 +1,64 @@
+name: Build and release firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@2.0.17
+          arduino-cli lib install "TFT_eSPI@2.5.43" "DFRobotDFPlayerMini@1.0.6" "WiFiManager@2.0.17"
+          cp PourDecisions/User_Setup.h "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h"
+
+      - name: Compile
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs \
+            --build-property "compiler.cpp.extra_flags=-DFW_VERSION=${{ github.run_number }}" \
+            --output-dir build \
+            PourDecisions
+          cp build/PourDecisions.ino.bin build/firmware.bin
+          echo "${{ github.run_number }}" > build/version.txt
+          ls -la build
+
+      - name: Sign
+        if: github.ref == 'refs/heads/main'
+        env:
+          SIGNING_KEY: ${{ secrets.FIRMWARE_SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY" || { echo "FIRMWARE_SIGNING_KEY secret is missing"; exit 1; }
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out build/firmware.sig build/firmware.bin
+          rm -f "$RUNNER_TEMP/key.pem"
+          openssl dgst -sha256 -verify PourDecisions/signing_pub.pem -signature build/firmware.sig build/firmware.bin
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ github.run_number }}
+          gh release create "v$V" build/firmware.bin build/firmware.sig build/version.txt \
+            --title "Version $V" \
+            --notes "Built from ${GITHUB_SHA::7}. The machine installs this automatically when idle." \
+            --latest
