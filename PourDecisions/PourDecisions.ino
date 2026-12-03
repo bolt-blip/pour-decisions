@@ -318,7 +318,17 @@ void blinkPrompt() {
   if (millis() - last < 600) return;
   last = millis();
   on = !on;
-  centerText(on ? "  SLAM THE BUTTON  " : "                   ", 218, 4, TFT_ORANGE);
+  const char* prompt = "SLAM THE BUTTON";
+  if (on) {
+    centerText(prompt, 218, 4, TFT_ORANGE);
+  } else {
+    // Blank the whole word area. Spaces are narrower than letters in this font,
+    // so drawing a string of spaces only erased the middle of the text.
+    tft.setTextSize(1);
+    int w = tft.textWidth(prompt, 4) + 8;
+    int h = tft.fontHeight(4) + 4;
+    tft.fillRect(W / 2 - w / 2, 218 - h / 2, w, h, TFT_BLACK);
+  }
 }
 
 void drawReel(int j, bool final) {
