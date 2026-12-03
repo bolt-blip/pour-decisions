@@ -1168,6 +1168,21 @@ void setup() {
   Serial2.begin(9600, SERIAL_8N1, DF_RX_PIN, DF_TX_PIN);
   delay(500);
   soundOk = df.begin(Serial2, DF_USE_ACK, true);
+  if (!soundOk) {
+    // Say why, then try once more without waiting for replies: some DFPlayer copies
+    // never send the acknowledgement but play fine anyway.
+    uint8_t type = df.readType();
+    int value = df.read();
+    if (type == TimeOut)
+      Serial.println("DFPlayer gave no answer: check the TX/RX wires (16/17 cross over) and its 5V/GND");
+    else if (type == DFPlayerError && value == Busy)
+      Serial.println("DFPlayer can't read the SD card: use a 32 GB or smaller card, FAT32, files in /mp3");
+    else
+      Serial.printf("DFPlayer start-up reply: type %u, value %d\n", type, value);
+    delay(1500);
+    soundOk = df.begin(Serial2, false, true);
+    Serial.println("DFPlayer: trying without acknowledgements");
+  }
   if (soundOk) {
     df.volume(VOLUME);
     delay(200);
