@@ -18,5 +18,7 @@ BUNDLES = '{"300": 1, "1000": 4}'
 SHOT_PRICE = "300"
 # Shown under the QR code on the machine.
 PRICE_TEXT = "$3 a shot  -  $10 for 4"
-# The Square payment link the QR code opens (fill in after making it in Square).
-PAYMENT_LINK = ""
+# The two Square payment links (fill in after making them in Square). The machine's QR code
+# opens /buy on this service, which shows a button for each.
+LINK_SINGLE = ""
+LINK_BUNDLE = ""
