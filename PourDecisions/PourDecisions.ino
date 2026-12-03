@@ -44,6 +44,8 @@
 #include "mbedtls/md.h"
 #include <time.h>
 #include "qrcodegen.h"                   // QR codes for the payment link (Project Nayuki, MIT)
+
+struct Btn { int x, y, w, h; };          // touch areas (declared early for Arduino's auto-prototypes)
 #include "Fonts.h"                       // Speakeasy fonts, made by tools/make_fonts.py
 
 #ifndef FW_VERSION
@@ -169,7 +171,6 @@ Mode mode = MODE_ROULETTE;
 
 const int W = 480, H = 320;
 
-struct Btn { int x, y, w, h; };
 const Btn MODE_BTN = {32, 248, 200, 44};
 const Btn SET_BTN  = {376, 18, 86, 34};   // small "SETUP" button, top right of the home screen
 
