@@ -1,0 +1,22 @@
+# Cloudflare Worker that turns Square payments into credits for the machine.
+# Deployed by .github/workflows/worker.yml. Secrets live in GitHub, never here.
+name = "pour-decisions"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ledger"]
+
+[vars]
+# Price in cents -> credits. A payment for any other amount buys amount / SHOT_PRICE credits.
+BUNDLES = '{"300": 1, "1000": 4}'
+SHOT_PRICE = "300"
+# Shown under the QR code on the machine.
+PRICE_TEXT = "$3 a shot  -  $10 for 4"
+# The Square payment link the QR code opens (fill in after making it in Square).
+PAYMENT_LINK = ""

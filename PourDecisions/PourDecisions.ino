@@ -41,6 +41,9 @@
 #include <esp_ota_ops.h>
 #include "mbedtls/pk.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/md.h"
+#include <time.h>
+#include "qrcodegen.h"                   // QR codes for the payment link (Project Nayuki, MIT)
 #include "Fonts.h"                       // Speakeasy fonts, made by tools/make_fonts.py
 
 #ifndef FW_VERSION
@@ -68,7 +71,7 @@ const int  DF_TX_PIN  = 17;              // ESP32 TX  -> DFPlayer RX
 const bool DF_USE_ACK = true;            // set false if your DFPlayer clone won't start
 const int  VOLUME     = 24;              // 0-30
 
-const bool FREE_PLAY  = true;            // Stage 2 turns this off for paid play
+bool FREE_PLAY = true;                   // Settings > More > PLAY switches Free / Paid (saved on the machine)
 
 const uint32_t DEFAULT_POUR_MS = 1800;   // ~1.5 oz at 1500 ml/min. Fine-tune per jar in operator menu.
 const uint32_t PRIME_MS        = 3000;   // fill each line before the party
@@ -153,7 +156,13 @@ bool soundOk = false;
 const int BAIT_JAR = 2;                  // index of THE BAIT in jars[]
 bool baitOwed  = false;                  // the next player owes a double
 int  freeShots = 0;                      // bonus shots waiting for a slam (no credit used)
-int  credits = 0;                        // used in Stage 2
+int  credits = 0;                        // paid play: shots bought and not yet poured (saved on the machine)
+
+// Payments (Stage 2). The service address and machine token are typed into the WiFi
+// setup page and saved on the machine only. The link and price come from the service.
+String payUrl, payToken, payLink, payPrice;
+bool paymentsReady() { return payUrl.length() > 8 && payToken.length() >= 20; }
+void saveCredits() { prefs.putInt("cred", credits); }
 
 enum Mode { MODE_ROULETTE, MODE_MIXOLOGY };
 Mode mode = MODE_ROULETTE;
@@ -415,6 +424,22 @@ void loadTouch(bool force) {
 
 // ============================ SCREENS ================================
 
+// QR code on a cream card. Returns false if the text is too long to fit.
+bool drawQR(const char* txt, int x, int y, int box) {
+  static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)], tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+  if (!qrcodegen_encodeText(txt, tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10, qrcodegen_Mask_AUTO, true)) return false;
+  int n = qrcodegen_getSize(qr);
+  int m = (box - 8) / n;                 // pixels per module, with a quiet border
+  int off = (box - n * m) / 2;
+  tft.fillRect(x, y, box, box, CREAM);
+  for (int r = 0; r < n; r++)
+    for (int c = 0; c < n; c++)
+      if (qrcodegen_getModule(qr, c, r)) tft.fillRect(x + off + c * m, y + off + r * m, m, m, BG);
+  return true;
+}
+
+bool showQR() { return !FREE_PLAY && payLink.length() > 0; }
+
 void drawIdle() {
   tft.fillScreen(BG);
   sunburst(RAY, 175);
@@ -422,10 +447,23 @@ void drawIdle() {
 
   text("SETUP", SET_BTN.x + SET_BTN.w / 2, SET_BTN.y + SET_BTN.h / 2 + 2, F_SMALL, GOLD);
 
-  text("POUR",      W / 2, 86,  F_TITLE, CREAM);
-  text("DECISIONS", W / 2, 134, F_HEAD,  GOLD);
-  decoRule(160, 130, GOLD);
-  text("MYSTERY SHOT MACHINE", W / 2, 186, F_SMALL, CREAM);
+  if (showQR()) {
+    // Paid play: title on the left, QR code to buy shots on the right
+    const int cx = 168;
+    text("POUR",      cx, 86,  F_TITLE, CREAM);
+    text("DECISIONS", cx, 134, F_HEAD,  GOLD);
+    tft.drawFastHLine(cx - 110, 160, 220, GOLD);
+    tft.drawFastHLine(cx - 110, 161, 220, GOLD);
+    diamond(cx, 160, 7, GOLD);
+    text(payPrice.c_str(), cx, 186, fitFont(payPrice.c_str(), 250, F_SMALL, F_SMALL), CREAM);
+    drawQR(payLink.c_str(), 326, 34, 124);
+    text("SCAN TO PLAY", 388, 176, F_SMALL, GOLD);
+  } else {
+    text("POUR",      W / 2, 86,  F_TITLE, CREAM);
+    text("DECISIONS", W / 2, 134, F_HEAD,  GOLD);
+    decoRule(160, 130, GOLD);
+    text("MYSTERY SHOT MACHINE", W / 2, 186, F_SMALL, CREAM);
+  }
 
   drawBtn(MODE_BTN, mode == MODE_ROULETTE ? "ROULETTE" : "MIXOLOGY",
           mode == MODE_ROULETTE ? GOLD : SKY);
@@ -449,7 +487,9 @@ void blinkPrompt() {
   last = millis();
   on = !on;
 
-  const char* prompt = freeShots > 0 ? "NEW GLASS, SLAM AGAIN" : "SLAM THE BUTTON";
+  const char* prompt = freeShots > 0 ? "NEW GLASS, SLAM AGAIN"
+                     : canPour()     ? "SLAM THE BUTTON"
+                     :                 "SCAN THE CODE TO PLAY";
   const int y = 222;
   int half = textW(prompt, F_BODY) / 2 + 22;     // text plus a diamond on each side
   if (on) {
@@ -543,10 +583,15 @@ void denied() {
   play(SND_DENIED);
   tft.fillScreen(BG);
   decoFrame(CRIMSON);
-  text("NO CREDITS", W / 2, 128, F_HEAD, CRIMSON);
-  decoRule(160, 100, CRIMSON);
-  text("Scan the code to play", W / 2, 198, F_BODY, CREAM);
-  delay(2500);
+  bool needMore = credits > 0;           // e.g. Mixology needs 3
+  text(needMore ? "NOT ENOUGH" : "NO CREDITS", 160, 70, F_HEAD, CRIMSON);
+  text(needMore ? "Mixology takes 3 credits." : "Scan the code to buy shots,", 160, 128,
+       F_SMALL, CREAM);
+  text(needMore ? "Buy more, or play Roulette." : "then slam the button.", 160, 154, F_SMALL, CREAM);
+  if (payPrice.length()) text(payPrice.c_str(), 160, 200, fitFont(payPrice.c_str(), 270, F_SMALL, F_SMALL), GOLD);
+  if (payLink.length()) drawQR(payLink.c_str(), 312, 60, 140);
+  else text("Ask staff to set up payments.", 160, 240, F_SMALL, MUTED);
+  delay(6000);
 }
 
 // ============================ GAME ===================================
@@ -585,6 +630,7 @@ void playRound() {
   } else if (!FREE_PLAY) {
     if (credits < pours) { denied(); return; }
     credits -= pours;
+    saveCredits();
   }
 
   play(SND_PRESS);
@@ -665,6 +711,7 @@ void wifiStart() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin();                          // uses the network saved by the setup hotspot
+  configTime(0, 0, "pool.ntp.org", "time.google.com");   // payment requests carry the time
 }
 
 bool wifiUp() { return WiFi.status() == WL_CONNECTED; }
@@ -792,6 +839,109 @@ void networkTick() {
   bool due = (latestVersion < 0 && millis() > 60000) || millis() - lastCheck > UPDATE_CHECK_EVERY_MS;
   if (due) checkForUpdate();
   if (updateAvailable() && freeShots == 0 && millis() - lastActivity > UPDATE_IDLE_MS) installUpdate();
+}
+
+// ======================= PAYMENTS (STAGE 2) ==========================
+// The machine never talks to Square. Square tells our Cloudflare service (worker/ in the
+// repo) about each payment; the machine asks the service for new credits every few seconds.
+// Both directions are signed with the machine token (HMAC-SHA256), so the answers can't be
+// faked and an old request can't be replayed.
+
+String hmacHex(const String& msg) {
+  uint8_t out[32];
+  mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                  (const uint8_t*)payToken.c_str(), payToken.length(),
+                  (const uint8_t*)msg.c_str(), msg.length(), out);
+  char hex[65];
+  for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", out[i]);
+  return String(hex);
+}
+
+// Pulls "key":"value" or "key":number out of a small JSON answer.
+String jsonField(const String& body, const char* key) {
+  String k = String("\"") + key + "\":";
+  int i = body.indexOf(k);
+  if (i < 0) return "";
+  i += k.length();
+  if (body[i] != '"') {
+    int e = i;
+    while (e < (int)body.length() && (isDigit(body[e]) || body[e] == '-')) e++;
+    return body.substring(i, e);
+  }
+  String v;
+  for (int j = i + 1; j < (int)body.length(); j++) {
+    char c = body[j];
+    if (c == '\\' && j + 1 < (int)body.length()) { v += body[++j]; continue; }
+    if (c == '"') return v;
+    v += c;
+  }
+  return "";
+}
+
+// Signed GET to the payment service. Returns the body ("" on failure) and the nonce used.
+String payRequest(const char* action, String& nonce) {
+  time_t now = time(nullptr);
+  if (!paymentsReady() || !wifiUp() || now < 1700000000) return "";   // no clock yet
+  char n[33];
+  for (int i = 0; i < 16; i++) sprintf(n + i * 2, "%02x", (unsigned)(esp_random() & 0xFF));
+  nonce = n;
+  String t = String((uint32_t)now);
+  String url = payUrl + "/" + action + "?n=" + nonce + "&t=" + t +
+               "&sig=" + hmacHex(String(action) + ":" + nonce + ":" + t);
+  static WiFiClientSecure client;
+  client.setInsecure();                  // trust comes from the HMAC signatures, not TLS
+  HTTPClient http;
+  http.setReuse(true);
+  http.setTimeout(5000);
+  if (!http.begin(client, url)) return "";
+  int code = http.GET();
+  String body = (code == 200) ? http.getString() : "";
+  http.end();
+  return body;
+}
+
+void fetchPayConfig() {
+  String nonce, body = payRequest("config", nonce);
+  if (!body.length()) return;
+  String link = jsonField(body, "link"), price = jsonField(body, "price");
+  if (jsonField(body, "sig") != hmacHex("config:" + nonce + ":" + link + "|" + price)) return;
+  if (link != payLink || price != payPrice) {
+    payLink = link; payPrice = price;
+    prefs.putString("plink", payLink);
+    prefs.putString("pprice", payPrice);
+    if (!FREE_PLAY) drawIdle();
+  }
+}
+
+// Called from loop() on the home screen. Returns true if credits arrived.
+bool payTick() {
+  static uint32_t lastPoll = 0, lastConfig = 0;
+  if (FREE_PLAY || !paymentsReady() || !wifiUp()) return false;
+  if (lastConfig == 0 || millis() - lastConfig > 10UL * 60 * 1000) {
+    lastConfig = millis();
+    fetchPayConfig();
+  }
+  if (millis() - lastPoll < 5000) return false;
+  lastPoll = millis();
+  String nonce, body = payRequest("claim", nonce);
+  if (!body.length()) return false;
+  String got = jsonField(body, "credits");
+  if (jsonField(body, "sig") != hmacHex("credits:" + nonce + ":" + got)) return false;
+  int n = got.toInt();
+  if (n <= 0 || n > 200) return false;
+  credits += n;
+  saveCredits();
+  play(SND_PRESS);
+  return true;
+}
+
+void loadPayments() {
+  FREE_PLAY = !prefs.getBool("paid", false);
+  credits   = prefs.getInt("cred", 0);
+  payUrl    = prefs.getString("purl", "");
+  payToken  = prefs.getString("ptok", "");
+  payLink   = prefs.getString("plink", "");
+  payPrice  = prefs.getString("pprice", "");
 }
 
 // ======================= SETTINGS (PASSWORD) =========================
@@ -958,6 +1108,15 @@ void cleanCycle() {
 // ---- WiFi setup through the machine's own hotspot ----
 void wifiSetup() {
   WiFiManager wm;
+  // Payment settings live on the page's "Setup" tab. Blank boxes keep what's saved.
+  WiFiManagerParameter pUrl("purl", "Payment service address (https://...workers.dev)", payUrl.c_str(), 120);
+  WiFiManagerParameter pTok("ptok", "Machine token (leave blank to keep the saved one)", "", 100);
+  wm.addParameter(&pUrl);
+  wm.addParameter(&pTok);
+  bool wifiSaved = false, paramsSaved = false;
+  wm.setParamsPage(true);
+  wm.setSaveConfigCallback([&]() { wifiSaved = true; });
+  wm.setSaveParamsCallback([&]() { paramsSaved = true; });
   wm.setConfigPortalBlocking(false);
   wm.setConfigPortalTimeout(300);
   wm.startConfigPortal(SETUP_AP_NAME, SETUP_AP_PASS);
@@ -975,7 +1134,20 @@ void wifiSetup() {
   uint32_t start = millis();
   while (millis() - start < 300000) {
     wm.process();
-    if (wifiUp()) {
+    if (paramsSaved) {
+      paramsSaved = false;
+      String u = String(pUrl.getValue()); u.trim();
+      while (u.endsWith("/")) u.remove(u.length() - 1);
+      String t = String(pTok.getValue()); t.trim();
+      if (u.length()) { payUrl = u; prefs.putString("purl", payUrl); }
+      if (t.length()) { payToken = t; prefs.putString("ptok", payToken); }
+      payLink = ""; prefs.putString("plink", "");      // re-fetched from the new service
+      wm.stopConfigPortal();
+      showDone("SAVED", "Payment settings stored.");
+      wifiStart();
+      return;
+    }
+    if (wifiSaved && wifiUp()) {
       wm.stopConfigPortal();
       showDone("CONNECTED", WiFi.SSID().c_str());
       lastCheck = 0; latestVersion = -1;
@@ -1009,7 +1181,8 @@ void drawMore() {
   drawBtn({245, 150, 225, 50}, updateAvailable() ? "INSTALL UPDATE" : "CHECK UPDATE", JADE);
   drawBtn({10,  210, 225, 50}, "PASSWORD", GOLD);
   drawBtn({245, 210, 225, 50}, "TOUCH", PLUM);
-  drawBtn({10,  268, 460, 46}, "BACK", CREAM);
+  drawBtn({10,  268, 225, 46}, FREE_PLAY ? "PLAY: FREE" : "PLAY: PAID", FREE_PLAY ? CREAM : JADE);
+  drawBtn({245, 268, 225, 46}, "BACK", CREAM);
 }
 
 void moreMenu() {
@@ -1029,7 +1202,16 @@ void moreMenu() {
     }
     else if (hit({10, 210, 225, 50}, x, y))  { changePassword(); drawMore(); }
     else if (hit({245, 210, 225, 50}, x, y)) { calibrateTouch(); drawMore(); }
-    else if (hit({10, 268, 460, 46}, x, y))  return;
+    else if (hit({10, 268, 225, 46}, x, y)) {
+      if (FREE_PLAY && !paymentsReady()) {
+        showMessage("NOT SET UP", "Add payment details in WiFi Setup.", CRIMSON);
+      } else {
+        FREE_PLAY = !FREE_PLAY;
+        prefs.putBool("paid", !FREE_PLAY);
+      }
+      drawMore();
+    }
+    else if (hit({245, 268, 225, 46}, x, y)) return;
   }
 }
 
@@ -1164,6 +1346,7 @@ void setup() {
   loadTouch(forceCal);
   if (forceCal) waitButtonRelease();
   loadSettings();
+  loadPayments();
 
   Serial2.begin(9600, SERIAL_8N1, DF_RX_PIN, DF_TX_PIN);
   delay(500);
@@ -1202,6 +1385,7 @@ void loop() {
   }
 
   networkTick();
+  if (payTick()) drawIdle();             // new credits: update the count on screen
   blinkPrompt();
   delay(5);
 }
