@@ -67,7 +67,10 @@ def main():
             lines.append("  " + ",".join(f"0x{b:02X}" for b in data[i:i + 24]) + ",")
         lines.append("};\n")
         print(f"{name}: {len(data)} bytes")
-    (repo / "PourDecisions" / "Fonts.h").write_text("\n".join(lines))
+    # Declared here, not in the sketch, so Arduino's auto-made prototypes can see the type.
+    lines.append("enum FontId { " + ", ".join(f"F_{n[4:].upper()}" for n, *_ in FONTS) + " };")
+    lines.append("const uint8_t* const FONT_DATA[] = { " + ", ".join(n for n, *_ in FONTS) + " };")
+    (repo / "PourDecisions" / "Fonts.h").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

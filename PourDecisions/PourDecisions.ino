@@ -218,8 +218,7 @@ bool hit(const Btn& b, uint16_t x, uint16_t y) {
 }
 
 // ---- text: four built-in smooth fonts ----
-enum FontId { F_TITLE, F_HEAD, F_BODY, F_SMALL };   // Limelight 50 / 30 / 22, Josefin Sans 18
-const uint8_t* const FONT_DATA[] = { FontTitle, FontHead, FontBody, FontSmall };
+// FontId (F_TITLE, F_HEAD, F_BODY, F_SMALL = Limelight 50 / 30 / 22, Josefin Sans 18) is in Fonts.h
 int curFont = -1;
 
 void useFont(FontId f) {
