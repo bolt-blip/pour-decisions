@@ -136,7 +136,7 @@ Jar jars[6] = {
   {"STANDARD",     "Respectable. Drink up.",             SKY,      SND_STD,    DEFAULT_POUR_MS},
   {"THE BAIT",     "Next player takes two shots!"      , JADE,     SND_BAIT,   DEFAULT_POUR_MS},
   {"THE PUNISHER", "Take a strike. No mercy.",           CRIMSON,  SND_PUNISH, DEFAULT_POUR_MS},
-  {"JAR FIVE",     "Mystery jar.",                       PLUM,     SND_STD,    DEFAULT_POUR_MS},  // set in Odds once its pump is in
+  {"HOUSE SPECIAL","The bartender's secret. Don't ask.", PLUM,     SND_STD,    DEFAULT_POUR_MS},
   {"JAR SIX",      "Mystery jar.",                       COPPER,   SND_STD,    DEFAULT_POUR_MS},
 };
 
@@ -337,13 +337,18 @@ int pollButton() {
 
 // Odds: each jar has a weight (0-100, steps of 5). Its chance is its weight divided by
 // the total, so the numbers don't have to add up to 100. 0 = that jar never comes up.
-// Jar 5 starts at 0 so nothing tries to pour from it until its pump is wired.
+// Chris's starting odds: Top Shelf 20, Standard 25, Bait 10, Punisher 20, House Special 25.
+const uint8_t DEFAULT_ODDS[6] = {20, 25, 10, 20, 25, 0};
+const uint8_t ODDS_VERSION = 2;          // bump to push new DEFAULT_ODDS over saved ones
 uint8_t jarOdds[6];
 
 void loadSettings() {
+  bool resetOdds = prefs.getUChar("oddsv", 0) != ODDS_VERSION;
+  if (resetOdds) prefs.putUChar("oddsv", ODDS_VERSION);
   for (int j = 0; j < NUM_JARS; j++) {
     char ok[6]; snprintf(ok, sizeof(ok), "od%d", j);
-    jarOdds[j] = prefs.getUChar(ok, j < 4 ? 25 : 0);
+    if (resetOdds) prefs.putUChar(ok, DEFAULT_ODDS[j]);
+    jarOdds[j] = prefs.getUChar(ok, DEFAULT_ODDS[j]);
     char key[6]; snprintf(key, sizeof(key), "ms%d", j);
     jars[j].pourMs = prefs.getUInt(key, DEFAULT_POUR_MS);
   }
