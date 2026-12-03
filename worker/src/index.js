@@ -82,6 +82,37 @@ export class Ledger extends DurableObject {
   }
 }
 
+function safeLink(u) {
+  return /^https:\/\/[\w.-]+\/[\w\/?=&.%-]*$/.test(u || "") ? u : "";
+}
+
+// The page the machine's QR code opens: one button per Square payment link.
+function buyPage(env) {
+  const single = safeLink(env.LINK_SINGLE), bundle = safeLink(env.LINK_BUNDLE);
+  const btn = (href, big, small) => href
+    ? `<a class="b" href="${href}"><span>${big}</span><small>${small}</small></a>` : "";
+  const html = `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Pour Decisions</title>
+<link href="https://fonts.googleapis.com/css2?family=Limelight&family=Josefin+Sans:wght@600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;min-height:100vh;background:#0f1f1a;color:#e8d7a7;font-family:'Josefin Sans',sans-serif;
+ display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center}
+.f{border:2px solid #c9a248;outline:1px solid #5a5434;outline-offset:-8px;padding:32px 22px;max-width:380px;width:100%}
+h1{font-family:Limelight,serif;font-weight:400;font-size:44px;letter-spacing:4px;margin:0}
+h2{font-family:Limelight,serif;font-weight:400;color:#c9a248;letter-spacing:6px;margin:4px 0 22px}
+.b{display:block;border:2px solid #c9a248;background:#17302a;color:#c9a248;text-decoration:none;padding:16px;margin:14px 0}
+.b span{display:block;font-family:Limelight,serif;font-size:26px;letter-spacing:2px}
+.b small{color:#e8d7a7;font-size:15px}
+p{color:#9aa894;font-size:14px;margin-top:20px}
+</style></head><body><div class="f">
+<h1>POUR</h1><h2>DECISIONS</h2>
+${btn(single, "1 SHOT", "$3")}${btn(bundle, "4 SHOTS", "$10 &middot; best value")}
+${single || bundle ? "" : "<p>Payments aren't set up yet. Ask the bar staff.</p>"}
+<p>After paying, slam the big button.<br>21+ only. Please drink responsibly.</p>
+</div></body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html;charset=utf-8" } });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -111,10 +142,13 @@ export default {
       return json({ credits, sig: await hmacHex(env.MACHINE_TOKEN, `credits:${n}:${credits}`) });
     }
 
+    if (url.pathname === "/buy") return buyPage(env);
+
     if (url.pathname === "/config") {
       const n = await machineNonce(url, env, "config");
       if (!n) return json({ error: "unauthorized" }, 401);
-      const link = env.PAYMENT_LINK || "", price = env.PRICE_TEXT || "";
+      const link = env.LINK_SINGLE || env.LINK_BUNDLE ? url.origin + "/buy" : "";
+      const price = env.PRICE_TEXT || "";
       return json({ link, price, sig: await hmacHex(env.MACHINE_TOKEN, `config:${n}:${link}|${price}`) });
     }
 
