@@ -1,0 +1,44 @@
+name: Deploy payment service
+
+# Publishes worker/ to Cloudflare whenever it changes on main.
+# Needs these repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+# MACHINE_TOKEN (a long passphrase, also typed into the machine), and
+# SQUARE_SIGNATURE_KEY (from the Square webhook subscription; can be added later).
+
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", ".github/workflows/worker.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the Cloudflare secrets are set
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MACHINE_TOKEN: ${{ secrets.MACHINE_TOKEN }}
+        run: |
+          test -n "$CF_TOKEN"   || { echo "Add the CLOUDFLARE_API_TOKEN secret"; exit 1; }
+          test -n "$CF_ACCOUNT" || { echo "Add the CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
+          test ${#MACHINE_TOKEN} -ge 20 || { echo "Add a MACHINE_TOKEN secret of 20+ characters"; exit 1; }
+
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          secrets: |
+            MACHINE_TOKEN
+            SQUARE_SIGNATURE_KEY
+        env:
+          MACHINE_TOKEN: ${{ secrets.MACHINE_TOKEN }}
+          SQUARE_SIGNATURE_KEY: ${{ secrets.SQUARE_SIGNATURE_KEY || 'not-set-yet' }}
