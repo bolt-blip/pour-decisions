@@ -41,6 +41,7 @@
 #include <esp_ota_ops.h>
 #include "mbedtls/pk.h"
 #include "mbedtls/sha256.h"
+#include "Fonts.h"                       // Speakeasy fonts, made by tools/make_fonts.py
 
 #ifndef FW_VERSION
 #define FW_VERSION 0                     // USB builds are version 0; cloud builds stamp the build number
@@ -115,13 +116,28 @@ enum Sound {
   SND_DENIED      // 0010 error / no credits
 };
 
+// ---- Speakeasy look: dark green, brass gold and cream (RGB565 colours) ----
+const uint16_t BG       = 0x08E3;        // deep bottle green
+const uint16_t PANEL    = 0x1185;        // slightly lighter green for buttons and the reel window
+const uint16_t GOLD     = 0xCD09;        // brass
+const uint16_t GOLD_DIM = 0x5AA6;        // inner frame line
+const uint16_t RAY      = 0x3A06;        // sunburst rays (gold faded into the background)
+const uint16_t CREAM    = 0xEEB4;
+const uint16_t MUTED    = 0x9D52;        // small print
+const uint16_t CRIMSON  = 0xE247;
+const uint16_t JADE     = 0x7E71;
+const uint16_t SKY      = 0x8E1B;
+const uint16_t PLUM     = 0xB45A;
+const uint16_t TOPSHELF = 0xF62B;
+const uint16_t COPPER   = 0xDC49;
+
 Jar jars[6] = {
-  {"TOP SHELF",    "The good stuff. Savor it.",          TFT_GOLD,    SND_TOP,    DEFAULT_POUR_MS},
-  {"STANDARD",     "Respectable. Drink up.",             TFT_SKYBLUE, SND_STD,    DEFAULT_POUR_MS},
-  {"THE BAIT",     "Next player hits the button twice!", TFT_GREEN,   SND_BAIT,   DEFAULT_POUR_MS},
-  {"THE PUNISHER", "Take a strike. No mercy.",           TFT_RED,     SND_PUNISH, DEFAULT_POUR_MS},
-  {"JAR FIVE",     "Mystery jar.",                       TFT_MAGENTA, SND_STD,    DEFAULT_POUR_MS},
-  {"JAR SIX",      "Mystery jar.",                       TFT_ORANGE,  SND_STD,    DEFAULT_POUR_MS},
+  {"TOP SHELF",    "The good stuff. Savor it.",          TOPSHELF, SND_TOP,    DEFAULT_POUR_MS},
+  {"STANDARD",     "Respectable. Drink up.",             SKY,      SND_STD,    DEFAULT_POUR_MS},
+  {"THE BAIT",     "Next player hits the button twice!", JADE,     SND_BAIT,   DEFAULT_POUR_MS},
+  {"THE PUNISHER", "Take a strike. No mercy.",           CRIMSON,  SND_PUNISH, DEFAULT_POUR_MS},
+  {"JAR FIVE",     "Mystery jar.",                       PLUM,     SND_STD,    DEFAULT_POUR_MS},
+  {"JAR SIX",      "Mystery jar.",                       COPPER,   SND_STD,    DEFAULT_POUR_MS},
 };
 
 // ============================ GLOBALS ================================
@@ -139,7 +155,7 @@ Mode mode = MODE_ROULETTE;
 const int W = 480, H = 320;
 
 struct Btn { int x, y, w, h; };
-const Btn MODE_BTN = {20, 262, 220, 46};
+const Btn MODE_BTN = {32, 248, 200, 44};
 const Btn SET_BTN  = {376, 18, 86, 34};   // small "SETUP" button, top right of the home screen
 
 // ============================ HELPERS ================================
@@ -201,19 +217,84 @@ bool hit(const Btn& b, uint16_t x, uint16_t y) {
   return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
-void drawBtn(const Btn& b, const char* label, uint16_t fill, uint16_t text = TFT_BLACK) {
-  tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, fill);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(text, fill);
-  tft.drawString(label, b.x + b.w / 2, b.y + b.h / 2, 4);
+// ---- text: four built-in smooth fonts ----
+enum FontId { F_TITLE, F_HEAD, F_BODY, F_SMALL };   // Limelight 50 / 30 / 22, Josefin Sans 18
+const uint8_t* const FONT_DATA[] = { FontTitle, FontHead, FontBody, FontSmall };
+int curFont = -1;
+
+void useFont(FontId f) {
+  if (curFont == f) return;
+  tft.loadFont(FONT_DATA[f]);
+  curFont = f;
 }
 
+int textW(const char* s, FontId f) { useFont(f); return tft.textWidth(s); }
+
+// The largest of the given fonts that fits in maxW pixels.
+FontId fitFont(const char* s, int maxW, FontId big, FontId small) {
+  for (int f = big; f <= small; f++) if (textW(s, (FontId)f) <= maxW) return (FontId)f;
+  return small;
+}
+
+// Always pass the colour underneath: the screen can't be read back to blend the edges.
+void text(const char* s, int x, int y, FontId f, uint16_t color,
+          uint8_t datum = MC_DATUM, uint16_t bg = BG) {
+  useFont(f);
+  tft.setTextDatum(datum);
+  tft.setTextColor(color, bg);
+  tft.drawString(s, x, y);
+}
+
+// Older screens ask for TFT_eSPI font 2 / font 4 (and size 2); map them onto the new fonts.
 void centerText(const char* s, int y, int font, uint16_t color, uint8_t size = 1) {
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextSize(size);
-  tft.setTextColor(color, TFT_BLACK);
-  tft.drawString(s, W / 2, y, font);
-  tft.setTextSize(1);
+  FontId f = (font == 2) ? F_SMALL : (size > 1) ? F_HEAD : F_BODY;
+  if (f != F_SMALL) f = fitFont(s, W - 24, f, F_SMALL);
+  useFont(f);
+  int h = tft.fontHeight();
+  tft.fillRect(0, y - h / 2 - 2, W, h + 4, BG);   // smooth text doesn't erase what was there
+  text(s, W / 2, y, f, color);
+}
+
+// Brass-framed button on a dark panel; the label takes the accent colour.
+void drawBtn(const Btn& b, const char* label, uint16_t accent) {
+  tft.fillRect(b.x, b.y, b.w, b.h, PANEL);
+  tft.drawRect(b.x, b.y, b.w, b.h, accent);
+  tft.drawRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, accent);
+  tft.drawRect(b.x + 4, b.y + 4, b.w - 8, b.h - 8, GOLD_DIM);
+  FontId f = fitFont(label, b.w - 14, strlen(label) == 1 ? F_HEAD : F_BODY, F_SMALL);  // big - and +
+  text(label, b.x + b.w / 2, b.y + b.h / 2 + 1, f, accent, MC_DATUM, PANEL);
+}
+
+// Gold diamond, the little ornament used on rules and frames.
+void diamond(int cx, int cy, int r, uint16_t c) {
+  tft.fillTriangle(cx - r, cy, cx, cy - r, cx + r, cy, c);
+  tft.fillTriangle(cx - r, cy, cx, cy + r, cx + r, cy, c);
+}
+
+// Horizontal rule with a diamond in the middle.
+void decoRule(int y, int halfW, uint16_t c) {
+  tft.drawFastHLine(W / 2 - halfW, y, halfW * 2, c);
+  tft.drawFastHLine(W / 2 - halfW, y + 1, halfW * 2, c);
+  diamond(W / 2, y, 7, c);
+}
+
+// Double frame around the screen with diamonds at the corners.
+void decoFrame(uint16_t c) {
+  tft.drawRect(10, 10, W - 20, H - 20, c);
+  tft.drawRect(11, 11, W - 22, H - 22, c);
+  tft.drawRect(16, 16, W - 32, H - 32, GOLD_DIM);
+  diamond(10, 10, 6, c); diamond(W - 11, 10, 6, c);
+  diamond(10, H - 11, 6, c); diamond(W - 11, H - 11, 6, c);
+}
+
+// Art deco sunburst: thin rays fanning down from the top centre.
+void sunburst(uint16_t c, int len) {
+  const int cx = W / 2, cy = -20;
+  for (int a = 14; a <= 166; a += 8) {
+    float r1 = a * DEG_TO_RAD, r2 = (a + 2) * DEG_TO_RAD;
+    tft.fillTriangle(cx, cy, cx + cosf(r1) * len, cy + sinf(r1) * len,
+                     cx + cosf(r2) * len, cy + sinf(r2) * len, c);
+  }
 }
 
 // Touch with a simple debounce
@@ -263,12 +344,12 @@ void savePourTime(int j) {
 
 void calibrateTouch() {
   uint16_t cal[5];
-  tft.fillScreen(TFT_BLACK);
-  centerText("TOUCH CALIBRATION", 120, 4, TFT_WHITE);
-  centerText("Tap each corner arrow with the pen", 170, 2, TFT_LIGHTGREY);
+  tft.fillScreen(BG);
+  centerText("TOUCH CALIBRATION", 120, 4, CREAM);
+  centerText("Press firmly on each corner arrow", 170, 2, MUTED);
   delay(1500);
-  tft.fillScreen(TFT_BLACK);
-  tft.calibrateTouch(cal, TFT_MAGENTA, TFT_BLACK, 15);
+  tft.fillScreen(BG);
+  tft.calibrateTouch(cal, GOLD, BG, 15);
   prefs.putBytes("cal", cal, sizeof(cal));
   tft.setTouch(cal);
 }
@@ -286,29 +367,25 @@ void loadTouch(bool force) {
 // ============================ SCREENS ================================
 
 void drawIdle() {
-  tft.fillScreen(TFT_BLACK);
-  tft.drawRoundRect(4, 4, W - 8, H - 8, 14, TFT_GOLD);
-  tft.drawRoundRect(8, 8, W - 16, H - 16, 12, TFT_GOLD);
+  tft.fillScreen(BG);
+  sunburst(RAY, 175);
+  decoFrame(GOLD);
 
-  centerText("POUR",      62,  4, TFT_GOLD, 2);
-  centerText("DECISIONS", 122, 4, TFT_WHITE, 2);
-  centerText("Mystery Shot Machine", 170, 2, TFT_LIGHTGREY);
+  text("SETUP", SET_BTN.x + SET_BTN.w / 2, SET_BTN.y + SET_BTN.h / 2 + 2, F_SMALL, GOLD);
+
+  text("POUR",      W / 2, 86,  F_TITLE, CREAM);
+  text("DECISIONS", W / 2, 134, F_HEAD,  GOLD);
+  decoRule(160, 130, GOLD);
+  text("MYSTERY SHOT MACHINE", W / 2, 186, F_SMALL, CREAM);
 
   drawBtn(MODE_BTN, mode == MODE_ROULETTE ? "ROULETTE" : "MIXOLOGY",
-          mode == MODE_ROULETTE ? TFT_RED : TFT_CYAN);
+          mode == MODE_ROULETTE ? GOLD : SKY);
 
-  tft.fillRoundRect(SET_BTN.x, SET_BTN.y, SET_BTN.w, SET_BTN.h, 8, TFT_DARKGREY);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_WHITE, TFT_DARKGREY);
-  tft.drawString("SETUP", SET_BTN.x + SET_BTN.w / 2, SET_BTN.y + SET_BTN.h / 2, 2);
-
-  tft.setTextDatum(MR_DATUM);
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   if (FREE_PLAY) {
-    tft.drawString("FREE PLAY", W - 24, 285, 4);
+    text("FREE PLAY", W - 34, MODE_BTN.y + MODE_BTN.h / 2, F_BODY, CREAM, MR_DATUM);
   } else {
     char buf[20]; snprintf(buf, sizeof(buf), "CREDITS: %d", credits);
-    tft.drawString(buf, W - 24, 285, 4);
+    text(buf, W - 34, MODE_BTN.y + MODE_BTN.h / 2, F_BODY, CREAM, MR_DATUM);
   }
 }
 
@@ -318,32 +395,44 @@ void blinkPrompt() {
   if (millis() - last < 600) return;
   last = millis();
   on = !on;
+
   const char* prompt = "SLAM THE BUTTON";
+  const int y = 222;
+  int half = textW(prompt, F_BODY) / 2 + 22;     // text plus a diamond on each side
   if (on) {
-    centerText(prompt, 218, 4, TFT_ORANGE);
+    text(prompt, W / 2, y, F_BODY, CREAM);
+    diamond(W / 2 - half, y - 1, 5, GOLD);
+    diamond(W / 2 + half, y - 1, 5, GOLD);
   } else {
-    // Blank the whole word area. Spaces are narrower than letters in this font,
-    // so drawing a string of spaces only erased the middle of the text.
-    tft.setTextSize(1);
-    int w = tft.textWidth(prompt, 4) + 8;
-    int h = tft.fontHeight(4) + 4;
-    tft.fillRect(W / 2 - w / 2, 218 - h / 2, w, h, TFT_BLACK);
+    // Blank the whole area (spaces are narrower than letters, so never "draw spaces" over it)
+    tft.fillRect(W / 2 - half - 7, y - 16, half * 2 + 15, 32, BG);
   }
 }
 
+// The reel window on the spin screen
+const int REEL_X = 40, REEL_Y = 112, REEL_W = W - 80, REEL_H = 96;
+
+void drawReelFrame(uint16_t c) {
+  tft.drawRect(REEL_X, REEL_Y, REEL_W, REEL_H, c);
+  tft.drawRect(REEL_X + 1, REEL_Y + 1, REEL_W - 2, REEL_H - 2, c);
+  diamond(REEL_X - 14, REEL_Y + REEL_H / 2, 7, c);              // pay-line markers
+  diamond(REEL_X + REEL_W + 13, REEL_Y + REEL_H / 2, 7, c);
+}
+
 void drawReel(int j, bool final) {
-  tft.fillRoundRect(30, 105, W - 60, 90, 12, TFT_DARKGREY);
-  tft.drawRoundRect(30, 105, W - 60, 90, 12, final ? jars[j].color : TFT_WHITE);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextSize(2);
-  tft.setTextColor(final ? jars[j].color : TFT_WHITE, TFT_DARKGREY);
-  tft.drawString(jars[j].name, W / 2, 152, 4);
-  tft.setTextSize(1);
+  tft.fillRect(REEL_X + 4, REEL_Y + 4, REEL_W - 8, REEL_H - 8, PANEL);
+  uint16_t c = final ? jars[j].color : CREAM;
+  if (final) drawReelFrame(c);
+  FontId f = fitFont(jars[j].name, REEL_W - 30, F_HEAD, F_BODY);
+  text(jars[j].name, W / 2, REEL_Y + REEL_H / 2 + 2, f, c, MC_DATUM, PANEL);
 }
 
 void spinTo(int winner, const char* header) {
-  tft.fillScreen(TFT_BLACK);
-  centerText(header, 50, 4, TFT_GOLD);
+  tft.fillScreen(BG);
+  decoFrame(GOLD);
+  text(header, W / 2, 56, fitFont(header, W - 60, F_HEAD, F_BODY), GOLD);
+  decoRule(84, 110, GOLD_DIM);
+  drawReelFrame(GOLD);
   play(SND_SPIN);
 
   int steps = 20 + random(6);
@@ -357,9 +446,11 @@ void spinTo(int winner, const char* header) {
 }
 
 void pourJar(int j) {
-  const int bx = 40, by = 240, bw = W - 80, bh = 26;
-  centerText("POURING...", 222, 2, TFT_LIGHTGREY);
-  tft.drawRect(bx - 2, by - 2, bw + 4, bh + 4, TFT_WHITE);
+  const int bx = 64, by = 256, bw = W - 128, bh = 18;
+  text("POURING...", W / 2, 236, F_SMALL, MUTED);
+  tft.drawRect(bx - 3, by - 3, bw + 6, bh + 6, GOLD);
+  diamond(bx - 14, by + bh / 2, 6, GOLD);
+  diamond(bx + bw + 13, by + bh / 2, 6, GOLD);
   play(SND_POUR);
 
   uint32_t dur = jars[j].pourMs;
@@ -376,12 +467,16 @@ void pourJar(int j) {
 
 void showResult(int j, uint32_t holdMs) {
   play(jars[j].sound);
-  tft.fillScreen(TFT_BLACK);
-  for (int i = 0; i < 4; i++) tft.drawRoundRect(4 + i * 4, 4 + i * 4, W - 8 - i * 8, H - 8 - i * 8, 14, jars[j].color);
-  centerText("YOU GOT", 70, 4, TFT_LIGHTGREY);
-  centerText(jars[j].name, 140, 4, jars[j].color, 2);
-  centerText(jars[j].line, 210, 4, TFT_WHITE);
-  centerText("Drink it.", 262, 2, TFT_LIGHTGREY);
+  uint16_t c = jars[j].color;
+  tft.fillScreen(BG);
+  sunburst(tft.alphaBlend(56, c, BG), 165);
+  decoFrame(c);
+
+  text("YOU GOT", W / 2, 58, F_SMALL, CREAM);
+  text(jars[j].name, W / 2, 112, fitFont(jars[j].name, W - 70, F_TITLE, F_HEAD), c);
+  decoRule(156, 120, c);
+  text(jars[j].line, W / 2, 196, fitFont(jars[j].line, W - 50, F_BODY, F_SMALL), CREAM);
+  text("Drink it.", W / 2, 256, F_SMALL, MUTED);
 
   uint32_t start = millis();
   while (millis() - start < holdMs) {     // a button slam skips ahead
@@ -393,9 +488,11 @@ void showResult(int j, uint32_t holdMs) {
 
 void denied() {
   play(SND_DENIED);
-  tft.fillScreen(TFT_BLACK);
-  centerText("NO CREDITS", 130, 4, TFT_RED, 2);
-  centerText("Scan the code to play", 200, 4, TFT_WHITE);
+  tft.fillScreen(BG);
+  decoFrame(CRIMSON);
+  text("NO CREDITS", W / 2, 128, F_HEAD, CRIMSON);
+  decoRule(160, 100, CRIMSON);
+  text("Scan the code to play", W / 2, 198, F_BODY, CREAM);
   delay(2500);
 }
 
@@ -422,10 +519,13 @@ void playRound() {
 
   // Blind Mixology: three random pours into one glass
   play(SND_MIX);
-  tft.fillScreen(TFT_BLACK);
-  centerText("BLIND", 110, 4, TFT_CYAN, 2);
-  centerText("MIXOLOGY", 170, 4, TFT_WHITE, 2);
-  centerText("Three pours. One glass. No refunds.", 240, 2, TFT_LIGHTGREY);
+  tft.fillScreen(BG);
+  sunburst(RAY, 175);
+  decoFrame(GOLD);
+  text("BLIND",    W / 2, 100, F_TITLE, SKY);
+  text("MIXOLOGY", W / 2, 152, F_HEAD,  CREAM);
+  decoRule(182, 120, GOLD);
+  text("Three pours. One glass. No refunds.", W / 2, 220, F_SMALL, MUTED);
   delay(2500);
 
   int picks[3];
@@ -438,13 +538,15 @@ void playRound() {
   }
 
   play(SND_PUNISH);                      // the cocktail is always a threat
-  tft.fillScreen(TFT_BLACK);
-  centerText("YOUR COCKTAIL", 50, 4, TFT_CYAN);
+  tft.fillScreen(BG);
+  decoFrame(GOLD);
+  text("YOUR COCKTAIL", W / 2, 54, F_HEAD, GOLD);
+  decoRule(82, 110, GOLD_DIM);
   for (int p = 0; p < 3; p++) {
     char line[32]; snprintf(line, sizeof(line), "%d.  %s", p + 1, jars[picks[p]].name);
-    centerText(line, 115 + p * 50, 4, jars[picks[p]].color);
+    text(line, W / 2, 124 + p * 44, F_BODY, jars[picks[p]].color);
   }
-  centerText("Finish it before the round ends.", 285, 2, TFT_LIGHTGREY);
+  text("Finish it before the round ends.", W / 2, 270, F_SMALL, MUTED);
 
   uint32_t start = millis();
   while (millis() - start < 7000) {
@@ -508,10 +610,10 @@ void checkForUpdate() {
 bool updateAvailable() { return latestVersion > FW_VERSION; }
 
 void updateScreen(const char* line, uint16_t color) {
-  tft.fillScreen(TFT_BLACK);
-  centerText("UPDATING", 70, 4, TFT_GOLD, 2);
+  tft.fillScreen(BG);
+  centerText("UPDATING", 70, 4, GOLD, 2);
   centerText(line, 150, 4, color);
-  centerText("Don't unplug the machine.", 290, 2, TFT_LIGHTGREY);
+  centerText("Don't unplug the machine.", 290, 2, MUTED);
 }
 
 // Downloads, verifies the signature, installs and restarts.
@@ -519,7 +621,7 @@ void updateScreen(const char* line, uint16_t color) {
 void installUpdate() {
   allPumpsOff();
   ledRaw(0);
-  updateScreen("Checking signature...", TFT_WHITE);
+  updateScreen("Checking signature...", CREAM);
 
   // 1. the signature file (an ECDSA signature over the firmware)
   uint8_t sig[80]; size_t sigLen = 0;
@@ -537,7 +639,7 @@ void installUpdate() {
     }
     http.end();
   }
-  if (sigLen < 8) { updateScreen("Couldn't download update.", TFT_RED); delay(3000); return; }
+  if (sigLen < 8) { updateScreen("Couldn't download update.", CRIMSON); delay(3000); return; }
 
   // 2. stream the firmware into the spare flash slot, hashing it as it goes
   WiFiClientSecure client; client.setInsecure();
@@ -545,11 +647,11 @@ void installUpdate() {
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(15000);
   if (!http.begin(client, String(UPDATE_URL) + "firmware.bin") || http.GET() != 200) {
-    http.end(); updateScreen("Couldn't download update.", TFT_RED); delay(3000); return;
+    http.end(); updateScreen("Couldn't download update.", CRIMSON); delay(3000); return;
   }
   int total = http.getSize();
   if (total <= 0 || !Update.begin(total)) {
-    http.end(); updateScreen("Not enough space for update.", TFT_RED); delay(3000); return;
+    http.end(); updateScreen("Not enough space for update.", CRIMSON); delay(3000); return;
   }
 
   mbedtls_sha256_context sha;
@@ -561,8 +663,8 @@ void installUpdate() {
   int done = 0;
   uint32_t lastData = millis();
   const int bx = 40, by = 200, bw = W - 80, bh = 22;
-  tft.drawRect(bx - 2, by - 2, bw + 4, bh + 4, TFT_WHITE);
-  centerText("Downloading...", 150, 4, TFT_WHITE);
+  tft.drawRect(bx - 2, by - 2, bw + 4, bh + 4, CREAM);
+  centerText("Downloading...", 150, 4, CREAM);
 
   while (done < total && millis() - lastData < 15000) {
     size_t avail = stream->available();
@@ -573,7 +675,7 @@ void installUpdate() {
     if (Update.write(buf, n) != (size_t)n) break;
     done += n;
     lastData = millis();
-    tft.fillRect(bx, by, (int)((int64_t)done * bw / total), bh, TFT_GREEN);
+    tft.fillRect(bx, by, (int)((int64_t)done * bw / total), bh, JADE);
   }
   http.end();
 
@@ -581,7 +683,7 @@ void installUpdate() {
   mbedtls_sha256_finish(&sha, hash);
   mbedtls_sha256_free(&sha);
 
-  if (done != total) { Update.abort(); updateScreen("Download interrupted.", TFT_RED); delay(3000); return; }
+  if (done != total) { Update.abort(); updateScreen("Download interrupted.", CRIMSON); delay(3000); return; }
 
   // 3. only keep it if the signature matches our public key
   mbedtls_pk_context pk;
@@ -590,10 +692,10 @@ void installUpdate() {
             mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, sizeof(hash), sig, sigLen) == 0;
   mbedtls_pk_free(&pk);
 
-  if (!ok) { Update.abort(); updateScreen("Update rejected: bad signature.", TFT_RED); delay(4000); return; }
-  if (!Update.end(true)) { updateScreen("Install failed.", TFT_RED); delay(3000); return; }
+  if (!ok) { Update.abort(); updateScreen("Update rejected: bad signature.", CRIMSON); delay(4000); return; }
+  if (!Update.end(true)) { updateScreen("Install failed.", CRIMSON); delay(3000); return; }
 
-  updateScreen("Installed! Restarting...", TFT_GREEN);
+  updateScreen("Installed! Restarting...", JADE);
   delay(1500);
   ESP.restart();
 }
@@ -619,21 +721,21 @@ Btn keyRect(int i) {
 }
 
 void drawPinDots(const char* prompt, int n, uint16_t color) {
-  tft.fillRect(0, 18, W, 40, TFT_BLACK);
-  if (n == 0) { centerText(prompt, 36, 4, TFT_GOLD); return; }
+  tft.fillRect(0, 18, W, 40, BG);
+  if (n == 0) { centerText(prompt, 36, 4, GOLD); return; }
   int total = n * 28;
   for (int i = 0; i < n; i++) tft.fillCircle(W / 2 - total / 2 + 14 + i * 28, 36, 9, color);
 }
 
 // Lets the user type up to 8 digits. Returns false on CLR-from-empty or 20 s idle.
 bool keypadEntry(const char* prompt, char* out) {
-  tft.fillScreen(TFT_BLACK);
+  tft.fillScreen(BG);
   for (int i = 0; i < 12; i++) {
-    uint16_t c = (i == 9) ? TFT_DARKGREY : (i == 11) ? TFT_GREEN : TFT_NAVY;
-    drawBtn(keyRect(i), KP_KEYS[i], c, i == 11 ? TFT_BLACK : TFT_WHITE);
+    uint16_t c = (i == 9) ? CRIMSON : (i == 11) ? JADE : GOLD;
+    drawBtn(keyRect(i), KP_KEYS[i], c);
   }
   int n = 0; out[0] = 0;
-  drawPinDots(prompt, 0, TFT_WHITE);
+  drawPinDots(prompt, 0, CREAM);
   uint32_t lastTap = millis();
   while (millis() - lastTap < 20000) {
     uint16_t x, y;
@@ -644,7 +746,7 @@ bool keypadEntry(const char* prompt, char* out) {
       if (i == 9)  { if (n == 0) return false; n = 0; out[0] = 0; }
       else if (i == 11) { if (n > 0) return true; }
       else if (n < 8) { out[n++] = KP_KEYS[i][0]; out[n] = 0; }
-      drawPinDots(prompt, n, TFT_WHITE);
+      drawPinDots(prompt, n, CREAM);
     }
   }
   return false;
@@ -658,7 +760,7 @@ bool askPassword() {
     if (!keypadEntry("ENTER PASSWORD", entry)) return false;
     if (storedPin() == entry) { play(SND_PRESS); return true; }
     play(SND_DENIED);
-    drawPinDots("", strlen(entry), TFT_RED);
+    drawPinDots("", strlen(entry), CRIMSON);
     delay(700);
   }
   return false;
@@ -667,23 +769,23 @@ bool askPassword() {
 void changePassword() {
   char a[9], b[9];
   if (!keypadEntry("NEW PASSWORD", a)) return;
-  if (strlen(a) < 4) { showMessage("TOO SHORT", "Use at least 4 digits.", TFT_RED); return; }
+  if (strlen(a) < 4) { showMessage("TOO SHORT", "Use at least 4 digits.", CRIMSON); return; }
   if (!keypadEntry("TYPE IT AGAIN", b)) return;
-  if (strcmp(a, b) != 0) { showMessage("DIDN'T MATCH", "Password not changed.", TFT_RED); return; }
+  if (strcmp(a, b) != 0) { showMessage("DIDN'T MATCH", "Password not changed.", CRIMSON); return; }
   prefs.putString("pin", a);
-  showMessage("SAVED", "New password is set.", TFT_GREEN);
+  showMessage("SAVED", "New password is set.", JADE);
 }
 
 // ---- running pumps from the settings screens ----
 const Btn STOP_BTN = {170, 262, 140, 46};
 
 bool runPumpTimed(int j, uint32_t ms, const char* label) {
-  tft.fillRect(0, 130, W, 120, TFT_BLACK);
+  tft.fillRect(0, 130, W, 120, BG);
   char buf[40]; snprintf(buf, sizeof(buf), "%s  %d / %d", label, j + 1, NUM_JARS);
-  centerText(buf, 150, 4, TFT_YELLOW);
+  centerText(buf, 150, 4, GOLD);
   centerText(jars[j].name, 190, 4, jars[j].color);
   const int bx = 40, by = 222, bw = W - 80, bh = 20;
-  tft.drawRect(bx - 2, by - 2, bw + 4, bh + 4, TFT_WHITE);
+  tft.drawRect(bx - 2, by - 2, bw + 4, bh + 4, CREAM);
 
   uint32_t start = millis();
   setPump(j, true);
@@ -698,7 +800,7 @@ bool runPumpTimed(int j, uint32_t ms, const char* label) {
 }
 
 bool runAllPumps(uint32_t ms, const char* label) {
-  drawBtn(STOP_BTN, "STOP", TFT_RED, TFT_WHITE);
+  drawBtn(STOP_BTN, "STOP", CRIMSON);
   for (int j = 0; j < NUM_JARS; j++) {
     if (!runPumpTimed(j, ms, label)) return false;
     delay(300);
@@ -707,14 +809,14 @@ bool runAllPumps(uint32_t ms, const char* label) {
 }
 
 bool confirmStep(const char* title, const char* l1, const char* l2, const char* l3) {
-  tft.fillScreen(TFT_BLACK);
-  centerText(title, 34, 4, TFT_GOLD);
-  centerText(l1, 100, 4, TFT_WHITE);
-  centerText(l2, 140, 4, TFT_WHITE);
-  centerText(l3, 190, 2, TFT_LIGHTGREY);
+  tft.fillScreen(BG);
+  centerText(title, 34, 4, GOLD);
+  centerText(l1, 100, 4, CREAM);
+  centerText(l2, 140, 4, CREAM);
+  centerText(l3, 190, 2, MUTED);
   const Btn cancel = {30, 252, 190, 54}, next = {260, 252, 190, 54};
-  drawBtn(cancel, "CANCEL", TFT_DARKGREY, TFT_WHITE);
-  drawBtn(next, "NEXT", TFT_GREEN);
+  drawBtn(cancel, "CANCEL", CREAM);
+  drawBtn(next, "NEXT", JADE);
   while (true) {
     uint16_t x, y;
     if (!getTap(x, y)) { delay(10); continue; }
@@ -724,27 +826,27 @@ bool confirmStep(const char* title, const char* l1, const char* l2, const char* 
 }
 
 void showMessage(const char* title, const char* line, uint16_t color) {
-  tft.fillScreen(TFT_BLACK);
+  tft.fillScreen(BG);
   centerText(title, 120, 4, color, 2);
-  centerText(line, 200, 4, TFT_WHITE);
+  centerText(line, 200, 4, CREAM);
   delay(2500);
 }
 
 void showDone(const char* title, const char* line) {
   play(SND_STD);
-  showMessage(title, line, TFT_GREEN);
+  showMessage(title, line, JADE);
 }
 
 void showStopped() {
   allPumpsOff();
-  showMessage("STOPPED", "Pumps are off.", TFT_RED);
+  showMessage("STOPPED", "Pumps are off.", CRIMSON);
 }
 
 void primePumps() {
   if (!confirmStep("PRIME", "Fill the jars with your drinks.", "Glass under the nozzle.",
                    "Each pump runs for a few seconds to fill its line.")) return;
-  tft.fillScreen(TFT_BLACK);
-  centerText("PRIMING", 50, 4, TFT_WHITE, 2);
+  tft.fillScreen(BG);
+  centerText("PRIMING", 50, 4, CREAM, 2);
   if (runAllPumps(PRIME_MS, "PRIME")) showDone("PRIMED", "Ready to pour.");
   else showStopped();
 }
@@ -761,8 +863,8 @@ void cleanCycle() {
   };
   for (int s = 0; s < 3; s++) {
     if (!confirmStep(steps[s].title, steps[s].l1, steps[s].l2, steps[s].l3)) return;
-    tft.fillScreen(TFT_BLACK);
-    centerText(steps[s].title, 50, 4, TFT_WHITE);
+    tft.fillScreen(BG);
+    centerText(steps[s].title, 50, 4, CREAM);
     if (!runAllPumps(steps[s].ms, steps[s].label)) { showStopped(); return; }
   }
   showDone("ALL CLEAN", "Washed, rinsed and empty.");
@@ -775,15 +877,15 @@ void wifiSetup() {
   wm.setConfigPortalTimeout(300);
   wm.startConfigPortal(SETUP_AP_NAME, SETUP_AP_PASS);
 
-  tft.fillScreen(TFT_BLACK);
-  centerText("WIFI SETUP", 30, 4, TFT_GOLD);
-  centerText("On your phone, join this WiFi:", 80, 2, TFT_LIGHTGREY);
-  centerText(SETUP_AP_NAME, 108, 4, TFT_WHITE);
-  centerText("Password:", 142, 2, TFT_LIGHTGREY);
-  centerText(SETUP_AP_PASS, 168, 4, TFT_WHITE);
-  centerText("Then pick your WiFi on the page that opens.", 206, 2, TFT_LIGHTGREY);
+  tft.fillScreen(BG);
+  centerText("WIFI SETUP", 30, 4, GOLD);
+  centerText("On your phone, join this WiFi:", 80, 2, MUTED);
+  centerText(SETUP_AP_NAME, 108, 4, CREAM);
+  centerText("Password:", 142, 2, MUTED);
+  centerText(SETUP_AP_PASS, 168, 4, CREAM);
+  centerText("Then pick your WiFi on the page that opens.", 206, 2, MUTED);
   const Btn cancel = {170, 252, 140, 50};
-  drawBtn(cancel, "CANCEL", TFT_DARKGREY, TFT_WHITE);
+  drawBtn(cancel, "CANCEL", CREAM);
 
   uint32_t start = millis();
   while (millis() - start < 300000) {
@@ -804,27 +906,25 @@ void wifiSetup() {
 
 // ---- "More" page: WiFi, update, password, touch ----
 void drawMore() {
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(TFT_GOLD, TFT_BLACK);
-  tft.drawString("MORE SETTINGS", 12, 8, 4);
+  tft.fillScreen(BG);
+  text("MORE SETTINGS", 12, 24, F_HEAD, GOLD, ML_DATUM);
+  tft.drawFastHLine(12, 44, W - 24, GOLD_DIM);
 
   char line[64];
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   if (wifiUp()) snprintf(line, sizeof(line), "WiFi: %s", WiFi.SSID().c_str());
   else          snprintf(line, sizeof(line), "WiFi: not connected");
-  tft.drawString(line, 12, 50, 4);
+  text(line, 12, 72, fitFont(line, W - 24, F_BODY, F_SMALL), CREAM, ML_DATUM);
 
   if (latestVersion < 0) snprintf(line, sizeof(line), "Version %d  (latest: not checked)", FW_VERSION);
   else if (updateAvailable()) snprintf(line, sizeof(line), "Version %d  (version %d available)", FW_VERSION, latestVersion);
   else snprintf(line, sizeof(line), "Version %d  (up to date)", FW_VERSION);
-  tft.drawString(line, 12, 90, 4);
+  text(line, 12, 108, fitFont(line, W - 24, F_BODY, F_SMALL), CREAM, ML_DATUM);
 
-  drawBtn({10,  150, 225, 50}, "WIFI SETUP", TFT_CYAN);
-  drawBtn({245, 150, 225, 50}, updateAvailable() ? "INSTALL UPDATE" : "CHECK UPDATE", TFT_GREEN);
-  drawBtn({10,  210, 225, 50}, "PASSWORD", TFT_GOLD);
-  drawBtn({245, 210, 225, 50}, "TOUCH", TFT_MAGENTA);
-  drawBtn({10,  268, 460, 46}, "BACK", TFT_DARKGREY, TFT_WHITE);
+  drawBtn({10,  150, 225, 50}, "WIFI SETUP", SKY);
+  drawBtn({245, 150, 225, 50}, updateAvailable() ? "INSTALL UPDATE" : "CHECK UPDATE", JADE);
+  drawBtn({10,  210, 225, 50}, "PASSWORD", GOLD);
+  drawBtn({245, 210, 225, 50}, "TOUCH", PLUM);
+  drawBtn({10,  268, 460, 46}, "BACK", CREAM);
 }
 
 void moreMenu() {
@@ -836,8 +936,8 @@ void moreMenu() {
     else if (hit({245, 150, 225, 50}, x, y)) {
       if (updateAvailable()) installUpdate();
       else {
-        tft.fillRect(0, 120, W, 26, TFT_BLACK);
-        centerText(wifiUp() ? "Checking..." : "No WiFi - set it up first", 132, 2, TFT_LIGHTGREY);
+        tft.fillRect(0, 120, W, 26, BG);
+        centerText(wifiUp() ? "Checking..." : "No WiFi - set it up first", 132, 2, MUTED);
         checkForUpdate();
       }
       drawMore();
@@ -850,30 +950,26 @@ void moreMenu() {
 
 // ---- the main settings menu ----
 void drawMenu() {
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(TFT_GOLD, TFT_BLACK);
-  tft.drawString("SETTINGS", 12, 8, 4);
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawString("pour time per jar", 180, 14, 2);
+  tft.fillScreen(BG);
+  text("SETTINGS", 12, 22, F_HEAD, GOLD, ML_DATUM);
+  text("pour time per jar", W - 12, 24, F_SMALL, MUTED, MR_DATUM);
+  tft.drawFastHLine(12, 40, W - 24, GOLD_DIM);
 
   int rowH = (NUM_JARS > 4) ? 38 : 48;
   for (int j = 0; j < NUM_JARS; j++) {
     int y = 42 + j * rowH;
-    tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(jars[j].color, TFT_BLACK);
-    tft.drawString(jars[j].name, 12, y + rowH / 2 - 2, 2);
-    char ms[12]; snprintf(ms, sizeof(ms), "%lu ms   ", (unsigned long)jars[j].pourMs);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString(ms, 150, y + rowH / 2 - 2, 4);
-    drawBtn({270, y + 3, 56, rowH - 8}, "-",    TFT_DARKGREY, TFT_WHITE);
-    drawBtn({332, y + 3, 56, rowH - 8}, "+",    TFT_DARKGREY, TFT_WHITE);
-    drawBtn({394, y + 3, 76, rowH - 8}, "TEST", TFT_GOLD);
+    text(jars[j].name, 12, y + rowH / 2, F_SMALL, jars[j].color, ML_DATUM);
+    char ms[12]; snprintf(ms, sizeof(ms), "%lu.%02lu s", (unsigned long)(jars[j].pourMs / 1000),
+                          (unsigned long)(jars[j].pourMs % 1000 / 10));     // 1800 ms shows as 1.80 s
+    text(ms, 262, y + rowH / 2, F_BODY, CREAM, MR_DATUM);
+    drawBtn({270, y + 3, 56, rowH - 8}, "-",    CREAM);
+    drawBtn({332, y + 3, 56, rowH - 8}, "+",    CREAM);
+    drawBtn({394, y + 3, 76, rowH - 8}, "TEST", GOLD);
   }
-  drawBtn({10,  266, 110, 46}, "PRIME", TFT_GREEN);
-  drawBtn({128, 266, 110, 46}, "CLEAN", TFT_CYAN);
-  drawBtn({246, 266, 110, 46}, "MORE",  updateAvailable() ? TFT_GREEN : TFT_MAGENTA);
-  drawBtn({364, 266, 106, 46}, "EXIT",  TFT_RED);
+  drawBtn({10,  266, 110, 46}, "PRIME", JADE);
+  drawBtn({128, 266, 110, 46}, "CLEAN", SKY);
+  drawBtn({246, 266, 110, 46}, "MORE",  updateAvailable() ? JADE : PLUM);
+  drawBtn({364, 266, 106, 46}, "EXIT",  CRIMSON);
 }
 
 void operatorMenu() {
@@ -894,8 +990,8 @@ void operatorMenu() {
       } else if (hit({332, ry + 3, 56, rowH - 8}, x, y) && jars[j].pourMs < 10000) {
         jars[j].pourMs += 50; savePourTime(j); drawMenu();
       } else if (hit({394, ry + 3, 76, rowH - 8}, x, y)) {
-        tft.fillScreen(TFT_BLACK);
-        centerText("TEST POUR", 80, 4, TFT_WHITE);
+        tft.fillScreen(BG);
+        centerText("TEST POUR", 80, 4, CREAM);
         pourJar(j);
         delay(800);
         drawMenu();
@@ -930,7 +1026,7 @@ void setup() {
 
   tft.init();
   tft.setRotation(1);                    // landscape. Use 3 if the image is upside down.
-  tft.fillScreen(TFT_BLACK);
+  tft.fillScreen(BG);
 
   bool forceCal = digitalRead(BUTTON_PIN) == LOW;
   loadTouch(forceCal);
