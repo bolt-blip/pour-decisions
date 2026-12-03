@@ -134,7 +134,7 @@ const uint16_t COPPER   = 0xDC49;
 Jar jars[6] = {
   {"TOP SHELF",    "The good stuff. Savor it.",          TOPSHELF, SND_TOP,    DEFAULT_POUR_MS},
   {"STANDARD",     "Respectable. Drink up.",             SKY,      SND_STD,    DEFAULT_POUR_MS},
-  {"THE BAIT",     "Next player hits the button twice!", JADE,     SND_BAIT,   DEFAULT_POUR_MS},
+  {"THE BAIT",     "Next player takes two shots!"      , JADE,     SND_BAIT,   DEFAULT_POUR_MS},
   {"THE PUNISHER", "Take a strike. No mercy.",           CRIMSON,  SND_PUNISH, DEFAULT_POUR_MS},
   {"JAR FIVE",     "Mystery jar.",                       PLUM,     SND_STD,    DEFAULT_POUR_MS},
   {"JAR SIX",      "Mystery jar.",                       COPPER,   SND_STD,    DEFAULT_POUR_MS},
@@ -147,6 +147,12 @@ DFRobotDFPlayerMini df;
 Preferences prefs;
 
 bool soundOk = false;
+
+// The Bait rule: whoever plays after The Bait gets two separate shots. Their slam
+// pours shot 1, then the machine waits for a second slam (free) to pour shot 2.
+const int BAIT_JAR = 2;                  // index of THE BAIT in jars[]
+bool baitOwed  = false;                  // the next player owes a double
+int  freeShots = 0;                      // bonus shots waiting for a slam (no credit used)
 int  credits = 0;                        // used in Stage 2
 
 enum Mode { MODE_ROULETTE, MODE_MIXOLOGY };
@@ -380,7 +386,11 @@ void drawIdle() {
   drawBtn(MODE_BTN, mode == MODE_ROULETTE ? "ROULETTE" : "MIXOLOGY",
           mode == MODE_ROULETTE ? GOLD : SKY);
 
-  if (FREE_PLAY) {
+  if (freeShots > 0) {
+    text("SHOT 2 OF 2", W - 34, MODE_BTN.y + MODE_BTN.h / 2, F_BODY, JADE, MR_DATUM);
+  } else if (baitOwed) {
+    text("NEXT: 2 SHOTS", W - 34, MODE_BTN.y + MODE_BTN.h / 2, F_BODY, CRIMSON, MR_DATUM);
+  } else if (FREE_PLAY) {
     text("FREE PLAY", W - 34, MODE_BTN.y + MODE_BTN.h / 2, F_BODY, CREAM, MR_DATUM);
   } else {
     char buf[20]; snprintf(buf, sizeof(buf), "CREDITS: %d", credits);
@@ -395,7 +405,7 @@ void blinkPrompt() {
   last = millis();
   on = !on;
 
-  const char* prompt = "SLAM THE BUTTON";
+  const char* prompt = freeShots > 0 ? "NEW GLASS, SLAM AGAIN" : "SLAM THE BUTTON";
   const int y = 222;
   int half = textW(prompt, F_BODY) / 2 + 22;     // text plus a diamond on each side
   if (on) {
@@ -497,22 +507,53 @@ void denied() {
 
 // ============================ GAME ===================================
 
-void playRound() {
-  int pours = (mode == MODE_MIXOLOGY) ? 3 : 1;
+void doubleTroubleIntro() {
+  play(SND_BAIT);
+  tft.fillScreen(BG);
+  sunburst(tft.alphaBlend(56, CRIMSON, BG), 165);
+  decoFrame(CRIMSON);
+  text("DOUBLE", W / 2, 92,  F_TITLE, CRIMSON);
+  text("TROUBLE", W / 2, 146, F_HEAD, CREAM);
+  decoRule(176, 120, CRIMSON);
+  text("The last player got The Bait.", W / 2, 208, F_SMALL, CREAM);
+  text("You take two shots. Two glasses.", W / 2, 236, F_SMALL, CREAM);
+  delay(3500);
+}
 
-  if (!FREE_PLAY) {
+void shotTwoPrompt() {
+  play(SND_STD);
+  tft.fillScreen(BG);
+  decoFrame(JADE);
+  text("ONE MORE", W / 2, 110, F_HEAD, JADE);
+  decoRule(146, 110, JADE);
+  text("New glass under the nozzle,", W / 2, 186, F_BODY, CREAM);
+  text("then slam the button again.", W / 2, 220, F_BODY, CREAM);
+  delay(3000);
+}
+
+void playRound() {
+  bool bonus = freeShots > 0;            // shot 2 of a double: always one free Roulette pour
+  bool doubleTrouble = !bonus && baitOwed;
+  int pours = (!bonus && mode == MODE_MIXOLOGY) ? 3 : 1;
+
+  if (bonus) {
+    freeShots--;
+  } else if (!FREE_PLAY) {
     if (credits < pours) { denied(); return; }
     credits -= pours;
   }
 
   play(SND_PRESS);
   delay(250);
+  if (doubleTrouble) { baitOwed = false; doubleTroubleIntro(); }
 
-  if (mode == MODE_ROULETTE) {
+  if (bonus || mode == MODE_ROULETTE) {
     int w = random(NUM_JARS);
-    spinTo(w, "FATE IS DECIDING...");
+    spinTo(w, bonus ? "SHOT 2 OF 2" : doubleTrouble ? "SHOT 1 OF 2" : "FATE IS DECIDING...");
     pourJar(w);
     showResult(w, 5000);
+    if (w == BAIT_JAR) baitOwed = true;  // the next player pays for it
+    if (doubleTrouble) { freeShots = 1; shotTwoPrompt(); }
     return;
   }
 
@@ -553,6 +594,7 @@ void playRound() {
     delay(10);
   }
   waitButtonRelease();
+  if (doubleTrouble) { freeShots = 1; shotTwoPrompt(); }
 }
 
 // ======================= WIFI + REMOTE UPDATES =======================
@@ -705,7 +747,7 @@ void networkTick() {
   if (!wifiUp()) return;
   bool due = (latestVersion < 0 && millis() > 60000) || millis() - lastCheck > UPDATE_CHECK_EVERY_MS;
   if (due) checkForUpdate();
-  if (updateAvailable() && millis() - lastActivity > UPDATE_IDLE_MS) installUpdate();
+  if (updateAvailable() && freeShots == 0 && millis() - lastActivity > UPDATE_IDLE_MS) installUpdate();
 }
 
 // ======================= SETTINGS (PASSWORD) =========================
