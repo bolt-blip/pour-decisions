@@ -49,7 +49,7 @@
 
 // ============================ SETTINGS ===============================
 
-#define NUM_JARS 4                       // 4, 5 or 6
+#define NUM_JARS 5                       // 4, 5 or 6
 
 const int  RELAY_PINS[6]    = {25, 26, 27, 32, 33, 13}; // jar 1..6
 const bool RELAY_ACTIVE_LOW = true;      // most relay boards: true. If pumps run backwards-logic, flip it.
@@ -136,7 +136,7 @@ Jar jars[6] = {
   {"STANDARD",     "Respectable. Drink up.",             SKY,      SND_STD,    DEFAULT_POUR_MS},
   {"THE BAIT",     "Next player takes two shots!"      , JADE,     SND_BAIT,   DEFAULT_POUR_MS},
   {"THE PUNISHER", "Take a strike. No mercy.",           CRIMSON,  SND_PUNISH, DEFAULT_POUR_MS},
-  {"JAR FIVE",     "Mystery jar.",                       PLUM,     SND_STD,    DEFAULT_POUR_MS},
+  {"JAR FIVE",     "Mystery jar.",                       PLUM,     SND_STD,    DEFAULT_POUR_MS},  // set in Odds once its pump is in
   {"JAR SIX",      "Mystery jar.",                       COPPER,   SND_STD,    DEFAULT_POUR_MS},
 };
 
@@ -335,11 +335,50 @@ int pollButton() {
 
 // ============================ STORAGE ================================
 
+// Odds: each jar has a weight (0-100, steps of 5). Its chance is its weight divided by
+// the total, so the numbers don't have to add up to 100. 0 = that jar never comes up.
+// Jar 5 starts at 0 so nothing tries to pour from it until its pump is wired.
+uint8_t jarOdds[6];
+
 void loadSettings() {
   for (int j = 0; j < NUM_JARS; j++) {
+    char ok[6]; snprintf(ok, sizeof(ok), "od%d", j);
+    jarOdds[j] = prefs.getUChar(ok, j < 4 ? 25 : 0);
     char key[6]; snprintf(key, sizeof(key), "ms%d", j);
     jars[j].pourMs = prefs.getUInt(key, DEFAULT_POUR_MS);
   }
+}
+
+void saveOdds(int j) {
+  char key[6]; snprintf(key, sizeof(key), "od%d", j);
+  prefs.putUChar(key, jarOdds[j]);
+}
+
+int oddsTotal() {
+  int t = 0;
+  for (int j = 0; j < NUM_JARS; j++) t += jarOdds[j];
+  return t;
+}
+
+// Pick a jar using the odds.
+int pickJar() {
+  int total = oddsTotal();
+  if (total <= 0) return random(NUM_JARS);
+  int r = random(total);
+  for (int j = 0; j < NUM_JARS; j++) {
+    if (r < jarOdds[j]) return j;
+    r -= jarOdds[j];
+  }
+  return 0;
+}
+
+// Next jar shown on the spinning reel (skips jars that can't come up).
+int nextReelJar(int idx) {
+  for (int k = 1; k <= NUM_JARS; k++) {
+    int j = (idx + k) % NUM_JARS;
+    if (jarOdds[j] > 0 || oddsTotal() == 0) return j;
+  }
+  return (idx + 1) % NUM_JARS;
 }
 
 void savePourTime(int j) {
@@ -445,10 +484,10 @@ void spinTo(int winner, const char* header) {
   play(SND_SPIN);
 
   int steps = 20 + random(6);
-  int idx = random(NUM_JARS);
+  int idx = pickJar();
   for (int s = 0; s < steps; s++) {
     bool last = (s == steps - 1);
-    idx = last ? winner : (idx + 1) % NUM_JARS;
+    idx = last ? winner : nextReelJar(idx);
     drawReel(idx, last);
     delay(30 + (s * s) / 3);             // starts fast, slows to a stop
   }
@@ -548,7 +587,7 @@ void playRound() {
   if (doubleTrouble) { baitOwed = false; doubleTroubleIntro(); }
 
   if (bonus || mode == MODE_ROULETTE) {
-    int w = random(NUM_JARS);
+    int w = pickJar();
     spinTo(w, bonus ? "SHOT 2 OF 2" : doubleTrouble ? "SHOT 1 OF 2" : "FATE IS DECIDING...");
     pourJar(w);
     showResult(w, 5000);
@@ -570,7 +609,7 @@ void playRound() {
 
   int picks[3];
   for (int p = 0; p < 3; p++) {
-    picks[p] = random(NUM_JARS);
+    picks[p] = pickJar();
     char hdr[20]; snprintf(hdr, sizeof(hdr), "POUR %d OF 3", p + 1);
     spinTo(picks[p], hdr);
     pourJar(picks[p]);
@@ -989,7 +1028,52 @@ void moreMenu() {
   }
 }
 
+// ---- odds page: how likely each jar is ----
+const Btn ODDS_BACK = {10, 268, 460, 46};
+
+int oddsRowH() { return (NUM_JARS > 4) ? 42 : 50; }
+Btn oddsMinus(int j) { return {300, 46 + j * oddsRowH() + 3, 76, oddsRowH() - 8}; }
+Btn oddsPlus(int j)  { return {390, 46 + j * oddsRowH() + 3, 76, oddsRowH() - 8}; }
+
+void drawOdds() {
+  tft.fillScreen(BG);
+  text("ODDS", 12, 22, F_HEAD, GOLD, ML_DATUM);
+  text("chance each jar comes up", W - 12, 24, F_SMALL, MUTED, MR_DATUM);
+  tft.drawFastHLine(12, 40, W - 24, GOLD_DIM);
+  int total = oddsTotal();
+  for (int j = 0; j < NUM_JARS; j++) {
+    int y = 46 + j * oddsRowH() + oddsRowH() / 2;
+    text(jars[j].name, 12, y, F_SMALL, jars[j].color, ML_DATUM);
+    char pct[8];
+    if (jarOdds[j] == 0) snprintf(pct, sizeof(pct), "OFF");
+    else snprintf(pct, sizeof(pct), "%d%%", total ? (jarOdds[j] * 100 + total / 2) / total : 0);
+    text(pct, 288, y, F_BODY, jarOdds[j] ? CREAM : MUTED, MR_DATUM);
+    drawBtn(oddsMinus(j), "-", CREAM);
+    drawBtn(oddsPlus(j),  "+", CREAM);
+  }
+  drawBtn(ODDS_BACK, "BACK", CREAM);
+}
+
+void oddsMenu() {
+  drawOdds();
+  while (true) {
+    uint16_t x, y;
+    if (!getTap(x, y)) { delay(10); continue; }
+    for (int j = 0; j < NUM_JARS; j++) {
+      if (hit(oddsMinus(j), x, y) && jarOdds[j] >= 5) { jarOdds[j] -= 5; saveOdds(j); drawOdds(); }
+      if (hit(oddsPlus(j), x, y) && jarOdds[j] <= 95) { jarOdds[j] += 5; saveOdds(j); drawOdds(); }
+    }
+    if (hit(ODDS_BACK, x, y)) return;
+  }
+}
+
 // ---- the main settings menu ----
+const Btn MENU_PRIME = {10,  266, 86, 46};
+const Btn MENU_CLEAN = {104, 266, 86, 46};
+const Btn MENU_ODDS  = {198, 266, 86, 46};
+const Btn MENU_MORE  = {292, 266, 86, 46};
+const Btn MENU_EXIT  = {386, 266, 84, 46};
+
 void drawMenu() {
   tft.fillScreen(BG);
   text("SETTINGS", 12, 22, F_HEAD, GOLD, ML_DATUM);
@@ -1007,10 +1091,11 @@ void drawMenu() {
     drawBtn({332, y + 3, 56, rowH - 8}, "+",    CREAM);
     drawBtn({394, y + 3, 76, rowH - 8}, "TEST", GOLD);
   }
-  drawBtn({10,  266, 110, 46}, "PRIME", JADE);
-  drawBtn({128, 266, 110, 46}, "CLEAN", SKY);
-  drawBtn({246, 266, 110, 46}, "MORE",  updateAvailable() ? JADE : PLUM);
-  drawBtn({364, 266, 106, 46}, "EXIT",  CRIMSON);
+  drawBtn(MENU_PRIME, "PRIME", JADE);
+  drawBtn(MENU_CLEAN, "CLEAN", SKY);
+  drawBtn(MENU_ODDS,  "ODDS",  GOLD);
+  drawBtn(MENU_MORE,  "MORE",  updateAvailable() ? JADE : PLUM);
+  drawBtn(MENU_EXIT,  "EXIT",  CRIMSON);
 }
 
 void operatorMenu() {
@@ -1039,10 +1124,11 @@ void operatorMenu() {
       }
     }
 
-    if (hit({10, 266, 110, 46}, x, y))  { primePumps(); drawMenu(); }
-    if (hit({128, 266, 110, 46}, x, y)) { cleanCycle(); drawMenu(); }
-    if (hit({246, 266, 110, 46}, x, y)) { moreMenu(); drawMenu(); }
-    if (hit({364, 266, 106, 46}, x, y)) break;
+    if (hit(MENU_PRIME, x, y)) { primePumps(); drawMenu(); }
+    if (hit(MENU_CLEAN, x, y)) { cleanCycle(); drawMenu(); }
+    if (hit(MENU_ODDS, x, y))  { oddsMenu(); drawMenu(); }
+    if (hit(MENU_MORE, x, y))  { moreMenu(); drawMenu(); }
+    if (hit(MENU_EXIT, x, y))  break;
   }
   allPumpsOff();
   lastActivity = millis();
