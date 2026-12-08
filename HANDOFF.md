@@ -70,7 +70,7 @@ Wiring rules:
 - Relay COM <- 12V+ (Wago A). Relay NO -> pump +. Pump - -> Wago B. Never use NC.
 - Pump grounds go to Wago B, not the board. Small grounds (relay, screen, DFPlayer, MOSFET) can use board black pins.
 - Screen SDO (MISO) and T_IRQ stay unconnected.
-- DFPlayer, chip side up, SD slot at top: right row top to bottom = VCC, RX, TX, DAC_R, DAC_L, SPK1, GND, SPK2.
+- DFPlayer, metal SD socket facing you, card opening at the bottom: LEFT row top to bottom = VCC, RX, TX, DAC_R, DAC_L, SPK1, GND, SPK2. Right row (BUSY, USB-, USB+, ADKEY2, ADKEY1, IO2, GND, IO1) stays empty. From the chip side everything is mirrored.
 - MOSFET module: PWM -> GPIO 14, GND -> board GND. + -> 12V (2nd wire under relay COM 3), - -> ground, LOAD -> LED - tab. LED + tab -> 12V (2nd wire under COM 4). Two grounds because the module is optically isolated.
 - Mount boards on nylon M3 standoffs over a non-metal plate, above and walled off from the jars; drip loops on tubes and wires.
 
