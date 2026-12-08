@@ -66,7 +66,7 @@ const bool      LED_RELAY_FLASH = false; // true = relay blinks once a second (a
 const int  DF_RX_PIN  = 16;              // ESP32 RX  <- DFPlayer TX
 const int  DF_TX_PIN  = 17;              // ESP32 TX  -> DFPlayer RX
 const bool DF_USE_ACK = true;            // set false if your DFPlayer clone won't start
-const int  VOLUME     = 24;              // 0-30
+const int  VOLUME     = 16;              // 0-30 (24 drew enough current to reset the ESP32)
 
 const bool FREE_PLAY  = true;            // Stage 2 turns this off for paid play
 
