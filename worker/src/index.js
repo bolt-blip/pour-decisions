@@ -39,11 +39,16 @@ function json(obj, status = 200) {
 }
 
 function creditsFor(cents, env) {
+  // Exact bundle prices always count. Whole multiples (a customer raising the quantity on
+  // the link) count only when LOCATION_ID limits us to the machine's own Square location,
+  // so other sales on the same account can't turn into free shots.
   let bundles = {};
-  try { bundles = JSON.parse(env.BUNDLES || "{}"); } catch { /* bad config: fall back to SHOT_PRICE */ }
+  try { bundles = JSON.parse(env.BUNDLES || "{}"); } catch { /* bad config */ }
   if (bundles[String(cents)]) return Number(bundles[String(cents)]);
-  const shot = Number(env.SHOT_PRICE || 0);
-  return shot > 0 ? Math.floor(cents / shot) : 0;
+  if (!env.LOCATION_ID || cents <= 0) return 0;
+  const prices = Object.keys(bundles).map(Number).filter((p) => p > 0).sort((x, y) => y - x);
+  for (const p of prices) if (cents % p === 0) return (cents / p) * Number(bundles[String(p)]);
+  return 0;
 }
 
 // Checks the machine's signed request. Returns the nonce, or null if it isn't genuine.
@@ -128,6 +133,7 @@ export default {
       try { event = JSON.parse(body); } catch { return new Response("bad json", { status: 400 }); }
       const payment = event?.data?.object?.payment;
       if (!payment || payment.status !== "COMPLETED") return new Response("ignored");
+      if (env.LOCATION_ID && payment.location_id !== env.LOCATION_ID) return new Response("other location");
       const cents = Number(payment.amount_money?.amount || 0);       // tips aren't counted
       const credits = creditsFor(cents, env);
       if (credits > 0) await ledger.add(payment.id, credits);

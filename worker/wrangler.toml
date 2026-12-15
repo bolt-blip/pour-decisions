@@ -13,12 +13,14 @@ tag = "v1"
 new_sqlite_classes = ["Ledger"]
 
 [vars]
-# Price in cents -> credits. A payment for any other amount buys amount / SHOT_PRICE credits.
+# Square location "Pour Decisions": only its payments buy shots.
+LOCATION_ID = "LB13JSH1QJCCC"
+# Price in cents -> credits. Other amounts give nothing (whole multiples count only with LOCATION_ID set).
 BUNDLES = '{"300": 1, "1000": 4}'
 SHOT_PRICE = "300"
 # Shown under the QR code on the machine.
 PRICE_TEXT = "$3 a shot  -  $10 for 4"
 # The two Square payment links (fill in after making them in Square). The machine's QR code
 # opens /buy on this service, which shows a button for each.
-LINK_SINGLE = ""
-LINK_BUNDLE = ""
+LINK_SINGLE = "https://square.link/u/f7i2Md8l"
+LINK_BUNDLE = "https://square.link/u/MsQmwuns"
